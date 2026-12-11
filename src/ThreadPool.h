@@ -1,7 +1,6 @@
 #ifndef COURSE_WORK_PARALLEL_COMPUTING_THREADPOOL_H
 #define COURSE_WORK_PARALLEL_COMPUTING_THREADPOOL_H
 
-#include <atomic>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
@@ -25,7 +24,7 @@ private:
     condition_variable cv_task_space;
     condition_variable cv_task_available;
 
-    atomic<bool> is_working;
+    bool is_working;
     static void worker(ThreadPool* pool);
     
 public:

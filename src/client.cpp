@@ -94,9 +94,9 @@ int main(int argc, char* argv[]) {
     string response;
     char buffer[1024];
     int bytes_received;
-    while((bytes_received = recv(sock, buffer, sizeof(buffer), 0)) > 0) {
+    while((bytes_received = recv(sock, buffer, sizeof(buffer), 0)) > 0)
         response.append(buffer, bytes_received);
-    }
+
     if(bytes_received < 0) {
         cerr << "Failed to receive response" << endl;
         close_socket(sock);
