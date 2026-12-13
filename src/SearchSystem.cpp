@@ -158,6 +158,11 @@ InvertedIndex::StatsData SearchSystem::index_dataset(int threads_num) {
             });
         }
         index_pool.wait_all();
+        if (invertedIndex.index.has_resize_error()) {
+            invertedIndex.clear();
+            invertedIndex.statics.success = false;
+            return invertedIndex.statics;
+        }
         if (index_failed) {
             invertedIndex.clear();
             invertedIndex.statics.success = false;
