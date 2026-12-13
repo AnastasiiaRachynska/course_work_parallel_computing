@@ -13,9 +13,9 @@ public:
 
     ApiHandler(SearchSystem& engine);
 
-    void handle_request(int client_socket, string request);
+    void handle_request(int client_socket, string request, bool close_connection);
 
-    void send_response(int client_socket, json json_response);
+    void send_response(int client_socket, json json_response, bool close_connection);
 
     json handle_health();
 

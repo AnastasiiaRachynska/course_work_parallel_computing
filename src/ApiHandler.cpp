@@ -12,38 +12,41 @@ string extract_body(string& request) {
     return "";
 }
 
-void ApiHandler::handle_request(int client_socket, string request) {
+void ApiHandler::handle_request(int client_socket, string request, bool close_connection) {
     string first_line = request.substr(0, request.find("\r\n"));
     istringstream first_line_stream(first_line);
     string method, path;
     first_line_stream >> method >> path;
     
     if (method == "OPTIONS") {
-        send_response(client_socket, json::object());
+        send_response(client_socket, json::object(), close_connection);
         return;
     }
     
     if (method == "GET" && path == "/api/health")
-        send_response(client_socket, handle_health());
+        send_response(client_socket, handle_health(), close_connection);
     
     else if (method == "POST" && path == "/api/index")
-        send_response(client_socket, handle_index(extract_body(request)));
+        send_response(client_socket, handle_index(extract_body(request)), close_connection);
 
     else if (method == "POST" && path == "/api/search")
-        send_response(client_socket, handle_search(extract_body(request)));
+        send_response(client_socket, handle_search(extract_body(request)), close_connection);
     
     else if (method == "GET" && path == "/api/stats")
-        send_response(client_socket, handle_stats());
+        send_response(client_socket, handle_stats(), close_connection);
 
     else {
         status = "404 Not Found";
-        send_response(client_socket, json{{"error", "Endpoint not found"}});
+        send_response(client_socket, json{{"error", "Endpoint not found"}}, close_connection);
     }
 
 }
 
-void ApiHandler::send_response(int client_socket, json json_response) {
+void ApiHandler::send_response(int client_socket, json json_response, bool close_connection) {
     string body = json_response.dump(-1, ' ', false, json::error_handler_t::replace);
+
+    string connection_value = "keep-alive";
+    if(close_connection) connection_value = "close";
 
     string response = "HTTP/1.1 " + status + "\r\n"
         "Content-Type: application/json; charset=UTF-8\r\n"
@@ -51,9 +54,14 @@ void ApiHandler::send_response(int client_socket, json json_response) {
         "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
         "Access-Control-Allow-Headers: Content-Type\r\n"
         "Content-Length: " + to_string(body.length()) + 
-        "\r\nConnection: close\r\n\r\n" + body;
+        "\r\nConnection: " + connection_value + "\r\n\r\n" + body;
 
-    send(client_socket, response.c_str(), response.length(), 0);
+    size_t sent = 0;
+    while (sent < response.size()) {
+        int result = send(client_socket, response.data() + sent, static_cast<int>(response.size() - sent), 0);
+        if (result <= 0) return;
+        sent += result;
+    }
 }
 
 json ApiHandler::handle_health() {

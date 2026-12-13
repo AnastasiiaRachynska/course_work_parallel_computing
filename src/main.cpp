@@ -4,6 +4,8 @@
 #include <sstream>
 #include <thread>
 #include <condition_variable>
+#include <algorithm>
+#include <cctype>
 
 #include "ApiHandler.h"
 #include "InvertedIndex.h"
@@ -36,6 +38,14 @@ void close_socket(int sock) {
 #else
     close(sock);
 #endif
+}
+
+void closeWithBadRequest(int clientSocket) {
+    const string response ="HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\n"
+        "Content-Length: 11\r\nConnection: close\r\n\r\nBad Request";
+
+    send(clientSocket,response.c_str(), static_cast<int>(response.size()),0);
+    close_socket(clientSocket);
 }
 
 int main() {
@@ -85,48 +95,112 @@ int main() {
         
         //хендлер запитів і відправка
         threadPool.add_task([clientSocket, &searchSystem](){
-            char buffer[1024];
-            string request;
-            size_t headerEnd = request.find("\r\n\r\n");
-            while(headerEnd == string::npos) {
-                int received = recv(clientSocket, buffer, sizeof(buffer), 0);
-                if (received <= 0){
-                    cerr << "Failed to receive data\n";
-                    break;
-                } 
-                request.append(buffer, received);
-                headerEnd = request.find("\r\n\r\n");
-            }
-            
+            char recv_buffer[4096];
+            string buffer, line, method, target, protocol;
+            size_t MAX_HEADER = 16 * 1024;
+            size_t MAX_BODY = 10 * 1024 * 1024;
 
-            if (headerEnd != string::npos) {
-                size_t contentLength = 0;
-                istringstream requestStream(request.substr(0, headerEnd));
-                string line;
-                while (getline(requestStream, line)){
-                    transform(line.begin(), line.end(), line.begin(),
-                        [](unsigned char c) { return tolower(c); });
-                if (line.find("content-length:") == 0) {
-                    contentLength = stoi(line.substr(15));
-                    break;
+            while (true) {
+                int received = recv(clientSocket, recv_buffer, sizeof(recv_buffer), 0);
+                if (received == 0) {
+                    cerr << "client disconnected\n";
+                    close_socket(clientSocket);
+                    return;
                 }
-            }
-                size_t bodyStart = headerEnd + 4;
-                bool complete = true;
-                while (request.size() - bodyStart < contentLength) {
-                    int received = recv(clientSocket, buffer, sizeof(buffer), 0);
-                    if (received <= 0) {
-                        cerr << "Failed to receive body data\n";
-                        complete = false;
+                if (received < 0) {
+                    cerr << "receive error\n";
+                    close_socket(clientSocket);
+                    return;
+                }
+
+                buffer.append(recv_buffer, received);
+
+                while (true) {
+                    size_t header_end = buffer.find("\r\n\r\n");
+
+                    if (header_end == string::npos) {
+                        if (buffer.size() > MAX_HEADER) {
+                            closeWithBadRequest(clientSocket);
+                            return;
+                        }
                         break;
                     }
-                    request.append(buffer, received);
-                }
-                if (complete) {
+
+                    istringstream header_stream(buffer.substr(0, header_end));
+                    if (!getline(header_stream, line)) {
+                        closeWithBadRequest(clientSocket);
+                        return;
+                    }
+
+                    if (!line.empty() && line.back() == '\r') line.pop_back();
+
+                    istringstream request_line_stream(line);
+                    request_line_stream >> method >> target >> protocol;
+
+                    if (method.empty() || target.empty() || (protocol != "HTTP/1.0" && protocol != "HTTP/1.1")) {
+                        closeWithBadRequest(clientSocket);
+                        return;
+                    }
+
+                    size_t content_length = 0;
+                    string header_line;
+                    bool has_cont_length = false;
+                    bool close_connection = false;
+                    while (getline(header_stream, header_line)) {
+                        if (!header_line.empty() && header_line.back() == '\r') header_line.pop_back();
+
+                        size_t separator = header_line.find(':');
+                        if (separator == string::npos) continue;
+
+                        string name = header_line.substr(0, separator);
+                        string value = header_line.substr(separator + 1);
+
+                        transform(name.begin(), name.end(), name.begin(),
+                            [](unsigned char c) { return static_cast<char>(tolower(c)); });
+
+                        size_t value_start = value.find_first_not_of(" \t");
+                        if (value_start != string::npos) value = value.substr(value_start);
+
+                        if (name == "content-length") {
+                            content_length = stoull(value);
+                            has_cont_length = true;
+                        }
+
+                        if (name == "connection") {
+                            transform(value.begin(), value.end(), value.begin(),
+                                [](unsigned char c) { return static_cast<char>(tolower(c)); });
+                            if (value.find("close") != string::npos) close_connection = true;
+                        }
+                    }
+                    if (method == "POST" && !has_cont_length) {
+                        closeWithBadRequest(clientSocket);
+                        return;
+                    }
+
+                    if (content_length > MAX_BODY) {
+                        closeWithBadRequest(clientSocket);
+                        return;
+                    }
+
+                    size_t body_start = header_end + 4;
+                    size_t request_size = body_start + content_length;
+
+                    if (buffer.size() < request_size) break;
+                    string request = buffer.substr(0, request_size);
+                    buffer.erase(0, request_size);
+
                     ApiHandler apiHandler(searchSystem);
-                    apiHandler.handle_request(clientSocket, request);
+                    apiHandler.handle_request(clientSocket, request, close_connection);
+
+                    if (close_connection) {
+                        close_socket(clientSocket);
+                        return;
+                    }
+
+                    if (buffer.empty())break;
                 }
             }
+
             close_socket(clientSocket);
         });
     }
