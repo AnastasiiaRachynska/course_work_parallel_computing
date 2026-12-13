@@ -85,10 +85,7 @@ void HashTable::rehash() {
     unique_lock<shared_mutex> resize_lock(resize_mutex);
 
     while (static_cast<double>(unique_terms.load()) / table.size() > max_load_factor) {
-        if (table.size() >= max_bucket_count) {
-            resize_failed.store(true);
-            return;
-        }
+        if (table.size() >= max_bucket_count) return;
 
         size_t new_size = table.size() * 2;
         if (new_size > max_bucket_count) new_size = max_bucket_count;
